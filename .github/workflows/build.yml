@@ -12,6 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unzip fw2
+        run: unzip fw2.zip
+
       - name: Cache pip
         uses: actions/cache@v4
         with:

@@ -12,25 +12,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip firmware source
-        run: unzip hello_display.zip
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-platformio
 
       - name: Cache PlatformIO
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: platformio-esp32s3-${{ hashFiles('hello_display/platformio.ini') }}
+          key: pio-esp32s3-${{ hashFiles('fw2/platformio.ini') }}
+          restore-keys: pio-esp32s3-
 
       - name: Install PlatformIO
         run: pip install platformio
 
       - name: Build
-        run: |
-          cd hello_display
-          pio run
+        run: pio run --project-dir fw2
 
       - name: Upload firmware.bin
         uses: actions/upload-artifact@v4
         with:
           name: firmware
-          path: hello_display/.pio/build/esp32-s3/firmware.bin
+          path: fw2/.pio/build/esp32-s3-devkitc-1/firmware.bin

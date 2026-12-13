@@ -1,41 +1,72 @@
-name: Build Firmware
+name: Build IPA
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+  push:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Unzip fw2
-        run: unzip fw2.zip
+      - name: Unpack project archive
+        run: |
+          set -e
+          ZIP=$(ls *.zip | head -n 1)
+          echo "Using archive: $ZIP"
+          mkdir -p _proj
+          unzip -q -o "$ZIP" -d _proj
+          PYML=$(find _proj -name project.yml | head -n 1)
+          if [ -z "$PYML" ]; then echo "project.yml not found in archive"; exit 1; fi
+          echo "PROJECT_DIR=$(dirname "$PYML")" >> "$GITHUB_ENV"
 
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: pip-platformio
+      - name: Show Xcode version
+        run: xcodebuild -version
 
-      - name: Cache PlatformIO
-        uses: actions/cache@v4
-        with:
-          path: ~/.platformio
-          key: pio-esp32s3-${{ hashFiles('fw2/platformio.ini') }}
-          restore-keys: pio-esp32s3-
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      - name: Install PlatformIO
-        run: pip install platformio
+      - name: Generate Xcode project
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: xcodegen generate
 
-      - name: Build
-        run: pio run --project-dir fw2
+      - name: Build (Release, no signing)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project CSSNative.xcodeproj \
+            -scheme CSSNative \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
 
-      - name: Upload firmware.bin
+      - name: Package IPA
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry CSSNative.ipa Payload
+          ls -lh CSSNative.ipa
+
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: firmware
-          path: fw2/.pio/build/esp32-s3/firmware.bin
+          name: CSSNative-ipa
+          path: ${{ env.PROJECT_DIR }}/CSSNative.ipa
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ${{ env.PROJECT_DIR }}/build.log

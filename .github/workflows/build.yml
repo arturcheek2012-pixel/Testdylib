@@ -1,72 +1,35 @@
 name: Build IPA
-
 on:
+  push: {branches: [main]}
   workflow_dispatch:
-  push:
-
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Unpack project archive
+      - uses: actions/checkout@v4
+      - name: Unpack and generate
         run: |
-          set -e
-          ZIP=$(ls *.zip | head -n 1)
-          echo "Using archive: $ZIP"
-          mkdir -p _proj
-          unzip -q -o "$ZIP" -d _proj
-          PYML=$(find _proj -name project.yml | head -n 1)
-          if [ -z "$PYML" ]; then echo "project.yml not found in archive"; exit 1; fi
-          echo "PROJECT_DIR=$(dirname "$PYML")" >> "$GITHUB_ENV"
-
-      - name: Show Xcode version
-        run: xcodebuild -version
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: xcodegen generate
-
-      - name: Build (Release, no signing)
-        working-directory: ${{ env.PROJECT_DIR }}
+          unzip -q project.zip -d app
+          brew install xcodegen
+          cd app && xcodegen && xcodebuild -version && xcodebuild -list
+      - name: Test on simulator
+        working-directory: app
         run: |
           set -o pipefail
-          xcodebuild \
-            -project CSSNative.xcodeproj \
-            -scheme CSSNative \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log
-
-      - name: Package IPA
-        working-directory: ${{ env.PROJECT_DIR }}
+          ID=$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcodebuild test -scheme HapticAudio -destination "id=$ID" CODE_SIGNING_ALLOWED=NO | tee ../test.log
+      - name: Build unsigned IPA
+        working-directory: app
         run: |
-          set -e
-          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
-          mkdir -p Payload
-          cp -R "$APP" Payload/
-          zip -qry CSSNative.ipa Payload
-          ls -lh CSSNative.ipa
-
-      - name: Upload IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: CSSNative-ipa
-          path: ${{ env.PROJECT_DIR }}/CSSNative.ipa
-
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: ${{ env.PROJECT_DIR }}/build.log
+          set -o pipefail
+          xcodebuild build -scheme HapticAudio -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO | tee ../build.log
+          mkdir Payload
+          cp -R dd/Build/Products/Release-iphoneos/HapticAudio.app Payload/
+          zip -qry ../HapticAudio-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: {name: HapticAudio-unsigned-ipa, path: HapticAudio-unsigned.ipa, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: {name: logs, path: "*.log", if-no-files-found: ignore}

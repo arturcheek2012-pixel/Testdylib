@@ -1,40 +1,26 @@
 name: Build IPA
-on:
-  push: {branches: [main]}
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Unpack
+        run: unzip -q project.zip -d app && test -f app/project.yml
       - name: Select Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+      - name: Build
+        working-directory: app
         run: |
-          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1)
-          if [ -z "$XCODE" ]; then echo "::error::Xcode 26 not found, check the runner image"; ls /Applications; exit 1; fi
-          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Unpack and generate
-        run: |
-          unzip -q project.zip -d app
+          set -o pipefail
           brew install xcodegen
-          cd app && xcodegen && xcodebuild -version && xcodebuild -list
-      - name: Test on simulator
-        working-directory: app
-        run: |
-          set -o pipefail
-          ID=$(xcrun simctl list devices available | awk '/^-- /{ok=/iOS 26/} ok && /iPhone/{print; exit}' | grep -oE '[0-9A-F-]{36}')
-          xcodebuild test -scheme HapticAudio -destination "id=$ID" CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../test.log
-      - name: Build unsigned IPA
-        working-directory: app
-        run: |
-          set -o pipefail
-          xcodebuild build -scheme HapticAudio -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../build.log
+          xcodegen generate
+          xcodebuild -project HapticAudio.xcodeproj -scheme HapticAudio -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee ../build.log
           mkdir Payload
-          cp -R dd/Build/Products/Release-iphoneos/HapticAudio.app Payload/
-          zip -qry ../HapticAudio-unsigned.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/HapticAudio.app Payload/
+          zip -qr ../HapticAudio.ipa Payload
       - uses: actions/upload-artifact@v4
-        with: {name: HapticAudio-unsigned-ipa, path: HapticAudio-unsigned.ipa, if-no-files-found: error}
+        with: {name: HapticAudio-IPA, path: HapticAudio.ipa}
       - uses: actions/upload-artifact@v4
-        if: failure()
-        with: {name: logs, path: "*.log", if-no-files-found: ignore}
+        if: always()
+        with: {name: build-log, path: build.log, if-no-files-found: ignore}

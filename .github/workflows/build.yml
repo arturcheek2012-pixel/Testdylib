@@ -1,26 +1,36 @@
-name: Build IPA
-on: [push, workflow_dispatch]
+name: build CounterFlame ESP
+
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack
-        run: unzip -q project.zip -d app && test -f app/project.yml
-      - name: Select Xcode 26
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
-      - name: Build
-        working-directory: app
+
+      - name: unpack sources
+        run: unzip -o CounterFlameESP.zip -d work
+
+      - name: compile dylib (iOS arm64)
+        working-directory: work/CounterFlameESP
         run: |
-          set -o pipefail
-          brew install xcodegen
-          xcodegen generate
-          xcodebuild -project HapticAudio.xcodeproj -scheme HapticAudio -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee ../build.log
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/HapticAudio.app Payload/
-          zip -qr ../HapticAudio.ipa Payload
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos clang -dynamiclib -arch arm64 \
+            -isysroot "$SDK" -miphoneos-version-min=14.0 \
+            -fobjc-arc -O2 \
+            -framework UIKit -framework Foundation -framework QuartzCore \
+            -o CounterFlameESP.dylib src/ESP.m
+
+      - name: package
+        working-directory: work/CounterFlameESP
+        run: |
+          mkdir -p ../../out
+          cp CounterFlameESP.dylib ../../out/
+          cd ../../out && zip -r CounterFlameESP-build.zip CounterFlameESP.dylib
+
       - uses: actions/upload-artifact@v4
-        with: {name: HapticAudio-IPA, path: HapticAudio.ipa}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: build-log, path: build.log, if-no-files-found: ignore}
+        with:
+          name: CounterFlameESP
+          path: out/

@@ -1,36 +1,51 @@
-name: build CounterFlame ESP
+name: Build CounterFlameESP.dylib
 
 on:
   push:
-  workflow_dispatch:
+    paths:
+      - "CounterFlameESP.zip"
+      - ".github/workflows/build.yml"
+  workflow_dispatch: {}
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: unpack sources
-        run: unzip -o CounterFlameESP.zip -d work
-
-      - name: compile dylib (iOS arm64)
-        working-directory: work/CounterFlameESP
+      - name: Unpack source archive
         run: |
+          rm -rf src
+          mkdir -p src
+          unzip -o CounterFlameESP.zip -d src
+          find src -name "*.mm" -o -name "*.h"
+
+      - name: Build fat (arm64 + arm64e) dylib
+        run: |
+          set -eu
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos clang -dynamiclib -arch arm64 \
-            -isysroot "$SDK" -miphoneos-version-min=14.0 \
-            -fobjc-arc -O2 \
-            -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
-            -o CounterFlameESP.dylib src/ESP.m
+          mkdir -p build
+          SOURCES=$(find src -name "*.mm")
+          echo "Compiling: $SOURCES"
+          clang++ -dynamiclib \
+            -arch arm64 -arch arm64e \
+            -isysroot "$SDK" \
+            -miphoneos-version-min=14.0 \
+            -std=c++17 -fobjc-arc \
+            -Wall \
+            -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
+            $SOURCES \
+            -o build/CounterFlameESP.dylib
 
-      - name: package
-        working-directory: work/CounterFlameESP
+      - name: Ad-hoc codesign
         run: |
-          mkdir -p ../../out
-          cp CounterFlameESP.dylib ../../out/
-          cd ../../out && zip -r CounterFlameESP-build.zip CounterFlameESP.dylib
+          codesign -s - --force build/CounterFlameESP.dylib
+          codesign -dv build/CounterFlameESP.dylib
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: CounterFlameESP
-          path: out/
+          name: CounterFlameESP-dylib
+          path: build/CounterFlameESP.dylib
+          if-no-files-found: error
